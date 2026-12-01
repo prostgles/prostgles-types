@@ -1,63 +1,66 @@
-/**
- * Compare two objects for equality
- * Returns false if any circular references are detected
- */
-export const isEqual = (x: any, y: any, circularMode: CircularMode = "trace"): boolean => {
-  return isEqualWithSeen(x, y, undefined, circularMode);
+/** Compares values deeply, matching circular references to corresponding ancestors by default. */
+export const isEqual = (
+  left: unknown,
+  right: unknown,
+  circularMode?: CircularMode,
+): boolean => {
+  if (left === right) return true;
+  const activePairs = new WeakMap<object, WeakSet<object>>();
+  const rightAncestors = circularMode ? undefined : new WeakSet<object>();
+
+  const compare = (x: unknown, y: unknown): boolean => {
+    if (
+      x === null ||
+      y === null ||
+      typeof x !== "object" ||
+      typeof y !== "object"
+    ) {
+      return x === y || (x !== x && y !== y);
+    }
+
+    const previousMatches = activePairs.get(x);
+    if (rightAncestors && (previousMatches || rightAncestors.has(y))) {
+      return previousMatches?.has(y) ?? false;
+    }
+    if (circularMode && x === y) return true;
+    if (previousMatches?.has(y)) {
+      if (circularMode !== "quiet") {
+        console.trace("Circular reference detected in isEqual", x, y);
+      }
+      if (circularMode === "error") {
+        throw new Error("Circular reference detected in isEqual");
+      }
+      return circularMode === "return-true";
+    }
+
+    const matches = previousMatches ?? new WeakSet<object>();
+    if (!previousMatches) activePairs.set(x, matches);
+    matches.add(y);
+    rightAncestors?.add(y);
+    const equal = compareObjectValues(x, y, compare);
+    if (previousMatches) matches.delete(y);
+    else activePairs.delete(x);
+    rightAncestors?.delete(y);
+    return equal;
+  };
+  return compare(left, right);
 };
 
 type CircularMode = "quiet" | "trace" | "error" | "return-true";
 
-const isEqualWithSeen = (
-  x: any,
-  y: any,
-  seen = new WeakMap<object, WeakSet<object>>(),
-  circularMode: CircularMode,
-): boolean => {
-  if (x === y) return true;
-  if (typeof x !== typeof y) return false;
-  if (x === null || y === null) return false;
-
-  if (typeof x !== "object" || typeof y !== "object") {
-    return x !== x && y !== y;
-  }
-
-  let ySet = seen.get(x);
-  if (ySet?.has(y)) {
-    if (circularMode !== "quiet") {
-      console.trace("Circular reference detected in isEqual", x, y);
-    }
-    if (circularMode === "error") {
-      throw new Error("Circular reference detected in isEqual");
-    }
-    if (circularMode === "return-true") {
-      return true;
-    }
-    return false;
-  }
-  if (!ySet) {
-    ySet = new WeakSet<object>();
-    seen.set(x, ySet);
-  }
-  ySet.add(y);
-
-  const areObjectValuesEqual = compareObjectValues(x, y, seen, circularMode);
-  ySet.delete(y);
-  return areObjectValuesEqual;
-};
-
 const compareObjectValues = (
-  x: any,
-  y: any,
-  seen: WeakMap<object, WeakSet<object>>,
-  circularMode: CircularMode,
+  x: object,
+  y: object,
+  compare: (left: unknown, right: unknown) => boolean,
 ): boolean => {
-  if (x instanceof Date && y instanceof Date) {
-    return x.getTime() === y.getTime();
+  if (isDate(x) || isDate(y)) {
+    return x === y || (isDate(x) && isDate(y) && x.getTime() === y.getTime());
   }
 
-  if (x instanceof RegExp && y instanceof RegExp) {
-    return x.source === y.source && x.flags === y.flags;
+  if (isRegExp(x) || isRegExp(y)) {
+    return (
+      isRegExp(x) && isRegExp(y) && x.source === y.source && x.flags === y.flags
+    );
   }
 
   const xIsArray = Array.isArray(x);
@@ -65,7 +68,8 @@ const compareObjectValues = (
   if (xIsArray && yIsArray) {
     if (x.length !== y.length) return false;
     for (let i = 0; i < x.length; i++) {
-      if (!isEqualWithSeen(x[i], y[i], seen, circularMode)) return false;
+      const value: unknown = x[i];
+      if (!compare(value, x === y ? value : y[i])) return false;
     }
     return true;
   }
@@ -74,42 +78,98 @@ const compareObjectValues = (
     return false;
   }
 
-  if (ArrayBuffer.isView(x) && ArrayBuffer.isView(y)) {
-    if (x.byteLength !== y.byteLength) return false;
-    const xView = new Uint8Array(x.buffer, x.byteOffset, x.byteLength);
-    const yView = new Uint8Array(y.buffer, y.byteOffset, y.byteLength);
-    for (let i = 0; i < xView.length; i++) {
-      if (xView[i] !== yView[i]) return false;
-    }
-    return true;
+  if (ArrayBuffer.isView(x) || ArrayBuffer.isView(y)) {
+    if (!ArrayBuffer.isView(x) || !ArrayBuffer.isView(y)) return false;
+    if (x === y) return true;
+    return equalBytes(
+      new Uint8Array(x.buffer, x.byteOffset, x.byteLength),
+      new Uint8Array(y.buffer, y.byteOffset, y.byteLength),
+    );
   }
 
-  if (x instanceof ArrayBuffer && y instanceof ArrayBuffer) {
-    if (x.byteLength !== y.byteLength) return false;
-    const xView = new Uint8Array(x);
-    const yView = new Uint8Array(y);
-    for (let i = 0; i < xView.length; i++) {
-      if (xView[i] !== yView[i]) return false;
-    }
-    return true;
+  if (isArrayBuffer(x) || isArrayBuffer(y)) {
+    if (!isArrayBuffer(x) || !isArrayBuffer(y)) return false;
+    return x === y || equalBytes(new Uint8Array(x), new Uint8Array(y));
   }
 
-  const xKeys = Object.keys(x);
-  if (xKeys.length !== Object.keys(y).length) {
+  if (isSet(x)) {
+    if (!isSet(y) || x.size !== y.size) return false;
+    if (!haveMatchingEntries(x.keys(), y.keys(), compare)) return false;
+  } else if (isMap(x)) {
+    if (!isMap(y) || x.size !== y.size) return false;
+    const entriesMatch = (key: unknown, otherKey: unknown) =>
+      compare(key, otherKey) && compare(x.get(key), y.get(otherKey));
+    if (!haveMatchingEntries(x.keys(), y.keys(), entriesMatch)) return false;
+  } else if (isMap(y) || isSet(y)) {
     return false;
   }
 
+  const xKeys = Object.keys(x);
+  if (xKeys.length !== Object.keys(y).length) return false;
   for (const key of xKeys) {
-    if (key in y) {
-      const xProp = x[key];
-      const yProp = y[key];
-      if (!isEqualWithSeen(xProp, yProp, seen, circularMode)) {
-        return false;
-      }
-    } else {
-      return false;
-    }
+    if (!Object.getOwnPropertyDescriptor(y, key)?.enumerable) return false;
+    const value: unknown = Reflect.get(x, key);
+    if (!compare(value, x === y ? value : Reflect.get(y, key))) return false;
   }
 
+  return true;
+};
+
+const equalBytes = (left: ArrayLike<number>, right: ArrayLike<number>) => {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+};
+
+const isSet = (value: object): value is Set<unknown> =>
+  value instanceof Set || hasForeignBrand(value, Set.prototype, "size");
+const isMap = (value: object): value is Map<unknown, unknown> =>
+  value instanceof Map || hasForeignBrand(value, Map.prototype, "size");
+const isDate = (value: object): value is Date =>
+  value instanceof Date || hasForeignBrand(value, Date.prototype, "getTime");
+const isRegExp = (value: object): value is RegExp =>
+  value instanceof RegExp || hasForeignBrand(value, RegExp.prototype, "source");
+const isArrayBuffer = (value: object): value is ArrayBuffer =>
+  value instanceof ArrayBuffer ||
+  hasForeignBrand(value, ArrayBuffer.prototype, "byteLength");
+
+/* Native getters and methods recognize their receivers across realms. */
+const hasForeignBrand = <T extends object>(
+  value: object,
+  prototype: T,
+  member: keyof T,
+) => {
+  if (value instanceof Object || !(member in value)) return false;
+  try {
+    const nativeMember: unknown = Reflect.get(prototype, member, value);
+    if (typeof nativeMember === "function") nativeMember.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const haveMatchingEntries = (
+  leftKeys: IterableIterator<unknown>,
+  rightKeys: IterableIterator<unknown>,
+  entriesMatch: (key: unknown, otherKey: unknown) => boolean,
+): boolean => {
+  const unmatchedKeys = new Set<unknown>(rightKeys);
+  const deleteMatchingEntry = (key: unknown) => {
+    if (unmatchedKeys.has(key) && entriesMatch(key, key)) {
+      return unmatchedKeys.delete(key);
+    }
+    if (key !== null && typeof key === "object") {
+      for (const otherKey of unmatchedKeys) {
+        if (entriesMatch(key, otherKey)) return unmatchedKeys.delete(otherKey);
+      }
+    }
+    return false;
+  };
+  for (const key of leftKeys) {
+    if (!deleteMatchingEntry(key)) return false;
+  }
   return true;
 };

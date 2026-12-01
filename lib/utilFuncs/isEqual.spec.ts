@@ -35,6 +35,42 @@ void describe("isEqual tests", () => {
     assert.equal(isEqual({}, {}), true);
   });
 
+  void test("a shared object graph visits each repeated reference once", () => {
+    let valueReads = 0;
+    let sharedGraph: object = {
+      get value() {
+        valueReads++;
+        return 1;
+      },
+    };
+    for (let depth = 0; depth < 10; depth++) {
+      sharedGraph = [sharedGraph, sharedGraph];
+    }
+
+    assert.equal(isEqual({ sharedGraph }, { sharedGraph }), true);
+    assert.equal(valueReads, 1);
+  });
+
+  void test("a shared chain stops at a mismatched ancestor after one read per link", () => {
+    const left: { child: object | null } = { child: null };
+    let sharedChain: object = left;
+    let parentReads = 0;
+    const depth = 100;
+    for (let index = 0; index < depth; index++) {
+      const parent = sharedChain;
+      sharedChain = {
+        get parent() {
+          parentReads++;
+          return parent;
+        },
+      };
+    }
+    left.child = sharedChain;
+
+    assert.equal(isEqual(left, { child: sharedChain }), false);
+    assert.equal(parentReads, depth);
+  });
+
   void test("circular arrays must point back to corresponding ancestors", () => {
     const left: unknown[] = [];
     const right: unknown[] = [];
@@ -57,6 +93,27 @@ void describe("isEqual tests", () => {
     assert.equal(isEqual(left, right), false);
     assert.equal(isEqual(right, left), false);
     assert.equal(isEqual(left, right, "quiet"), true);
+
+    left.child = right.child = makeSet().add({ parent: left });
+    assert.equal(isEqual(left, right), false);
+    assert.equal(isEqual(right, left), false);
+
+    assert.equal(isEqual([left.child, left], [right.child, right]), false);
+    left.child = right.child = makeSet().add(left).add(right);
+    assert.equal(isEqual(left, right), true);
+  });
+
+  void test("a shared set tries a mismatched entry only once", () => {
+    const left: Record<string, unknown> = {};
+    let reads = 0;
+    left.child = makeSet().add({
+      get parent() {
+        return ++reads === 1 ? left : null;
+      },
+    });
+
+    assert.equal(isEqual(left, { child: left.child }), false);
+    assert.equal(reads, 1);
   });
 
   void test("isEqual", () => {

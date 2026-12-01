@@ -7,6 +7,7 @@ export const isEqual = (
   if (left === right) return true;
   const activePairs = new WeakMap<object, WeakSet<object>>();
   const rightAncestors = circularMode ? undefined : new WeakSet<object>();
+  let equalSharedObjects: WeakSet<object> | undefined;
 
   const compare = (x: unknown, y: unknown): boolean => {
     if (
@@ -18,11 +19,16 @@ export const isEqual = (
       return x === y || (x !== x && y !== y);
     }
 
+    /* A different object pair changes which ancestors a shared reference can match. */
+    if (x !== y) equalSharedObjects = undefined;
     const previousMatches = activePairs.get(x);
     if (rightAncestors && (previousMatches || rightAncestors.has(y))) {
       return previousMatches?.has(y) ?? false;
     }
-    if (circularMode && x === y) return true;
+    if (x === y) {
+      if (circularMode || equalSharedObjects?.has(x)) return true;
+      equalSharedObjects ??= new WeakSet<object>();
+    }
     if (previousMatches?.has(y)) {
       if (circularMode !== "quiet") {
         console.trace("Circular reference detected in isEqual", x, y);
@@ -37,7 +43,10 @@ export const isEqual = (
     if (!previousMatches) activePairs.set(x, matches);
     matches.add(y);
     rightAncestors?.add(y);
+    const sharedObjects = equalSharedObjects;
     const equal = compareObjectValues(x, y, compare);
+    if (equal && sharedObjects) sharedObjects.add(x);
+    else equalSharedObjects = undefined;
     if (previousMatches) matches.delete(y);
     else activePairs.delete(x);
     rightAncestors?.delete(y);
@@ -163,7 +172,9 @@ const haveMatchingEntries = (
     }
     if (key !== null && typeof key === "object") {
       for (const otherKey of unmatchedKeys) {
-        if (entriesMatch(key, otherKey)) return unmatchedKeys.delete(otherKey);
+        if (otherKey !== key && entriesMatch(key, otherKey)) {
+          return unmatchedKeys.delete(otherKey);
+        }
       }
     }
     return false;

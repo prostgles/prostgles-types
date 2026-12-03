@@ -831,6 +831,21 @@ export type SubscribeParams<
   S extends DBSchema | void = void,
 > = SelectParams<T, S> & SubscribeOptions;
 
+export const insertOnConflictSchema = {
+  optional: true,
+  oneOf: [
+    { enum: ["DoNothing", "DoUpdate"] },
+    { type: { action: { enum: ["DoNothing"] }, conflictColumns: "string[]" } },
+    {
+      type: {
+        action: { enum: ["DoUpdate"] },
+        conflictColumns: "string[]",
+        missingColumns: { enum: ["useInsertDefault"], optional: true },
+      },
+    },
+  ],
+} as const satisfies JSONB.FieldType;
+
 export type InsertParams<
   T extends AnyObject | void = void,
   S extends DBSchema | void = void,
@@ -843,12 +858,12 @@ export type InsertParams<
   /**
    * By default the insert may fail due to a unique/exclusion constraint violation error. To control this:
    * - DoNothing: will ignore the error and do nothing
-   * - DoUpdate: will update all non primary key columns of the conflicting row
+   * - DoUpdate: updates the supplied non-conflict columns. By default all rows in one SQL INSERT must update the same columns.
+   *   With `missingColumns: "useInsertDefault"`, an omitted or undefined column takes its insert default
+   *   if another row supplies it. Explicit null writes SQL NULL. Columns watched or granted by beforeEach
+   *   hooks must be supplied consistently. Batches containing nested inserts issue a separate INSERT per root row.
    */
-  onConflict?:
-    | "DoNothing"
-    | "DoUpdate"
-    | { action: "DoNothing" | "DoUpdate"; conflictColumns: string[] };
+  onConflict?: JSONB.GetType<typeof insertOnConflictSchema>;
 
   /**
    * Used for sync.

@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 /* Includes auth contracts, managed table rows and schema-derived lookup and insert options. */
-const MAX_INSTANTIATIONS = 133_650;
+const MAX_INSTANTIATIONS = 134_300;
 const tscPath = fileURLToPath(
   new URL("../node_modules/typescript/bin/tsc", import.meta.url),
 );

@@ -50,6 +50,8 @@ export const jobTableSchema = {
     },
     error: "JSONB",
     output: "JSONB",
+    /** Dependent job names still to start after success. Null once all have been attempted. */
+    child_jobs: "TEXT[]",
     run_at: "TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()",
     lease_token: "UUID",
     locked_until: "TIMESTAMPTZ",
@@ -72,6 +74,7 @@ export const jobTableSchema = {
         ...shared,
         status: "succeeded",
         output: {},
+        child_jobs: {},
         finished_at: { $ne: null },
       },
       {

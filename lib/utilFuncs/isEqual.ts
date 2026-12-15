@@ -132,11 +132,11 @@ const equalBytes = (left: ArrayLike<number>, right: ArrayLike<number>) => {
   return true;
 };
 
-const isSet = (value: object): value is Set<unknown> =>
+export const isSet = (value: object): value is Set<unknown> =>
   value instanceof Set || hasForeignBrand(value, Set.prototype, "size");
-const isMap = (value: object): value is Map<unknown, unknown> =>
+export const isMap = (value: object): value is Map<unknown, unknown> =>
   value instanceof Map || hasForeignBrand(value, Map.prototype, "size");
-const isDate = (value: object): value is Date =>
+export const isDate = (value: object): value is Date =>
   value instanceof Date || hasForeignBrand(value, Date.prototype, "getTime");
 const isRegExp = (value: object): value is RegExp =>
   value instanceof RegExp || hasForeignBrand(value, RegExp.prototype, "source");

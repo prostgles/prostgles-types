@@ -1,5 +1,6 @@
 import { strict as assert } from "assert";
 import { describe, test } from "node:test";
+import { runInNewContext } from "node:vm";
 import {
   type AnyObject,
   type DBSchema,
@@ -11,9 +12,119 @@ import {
   type TableHandlerForColumns,
   type UpsertDataToPGCast,
 } from "./index";
-import { getTextPatch, TextPatch, unpatchText } from "./util";
+import {
+  getSerialisableError,
+  getTextPatch,
+  isObject,
+  safeStringify,
+  type TextPatch,
+  unpatchText,
+} from "./util";
 
 describe("util func tests", () => {
+  void test("getSerialisableError preserves aggregate errors and cross-realm causes", () => {
+    const failure: unknown = runInNewContext(`
+      const cause = new TypeError("Invalid input");
+      new AggregateError([cause], "Failed", { cause });
+    `);
+    assert.ok(isObject(failure));
+    Object.defineProperty(failure, "stack", {
+      get: () => assert.fail("Excluded stacks should not be read"),
+    });
+
+    const expectedCause = { name: "TypeError", message: "Invalid input" };
+    assert.deepEqual(getSerialisableError(failure), {
+      name: "AggregateError",
+      message: "Failed",
+      errors: [expectedCause],
+      cause: expectedCause,
+    });
+    assert.equal(safeStringify(failure), "{}");
+  });
+
+  void test("getSerialisableError excludes hidden credentials and skips getters", () => {
+    class Client {
+      get code() {
+        return assert.fail("Inherited getters should not be read");
+      }
+    }
+    const client = Object.defineProperty(new Client(), "password", {
+      value: "private",
+    });
+    const failure = Object.assign(new Error("Disconnected"), {
+      client,
+      code: "ECONNRESET",
+    });
+    Object.defineProperty(failure, "secret", { value: "private" });
+    Object.defineProperty(failure, "detail", {
+      enumerable: true,
+      get: () => assert.fail("Custom getters should not be read"),
+    });
+    Object.defineProperty(failure, "toJSON", {
+      get: () => assert.fail("Serialization hooks should not be read"),
+    });
+    assert.deepEqual(getSerialisableError(failure), {
+      name: "Error",
+      message: "Disconnected",
+      client: {},
+      code: "ECONNRESET",
+    });
+  });
+
+  void test("getSerialisableError preserves map keys, set values and nested errors", () => {
+    const details: unknown = runInNewContext(`
+      const reasons = new Set([false, 2, 3n, new Error("Invalid")]);
+      reasons.add(reasons);
+      new Map([[{ id: 1 }, reasons]]);
+    `);
+    const reasons: unknown[] = [
+      false,
+      2,
+      "3",
+      { name: "Error", message: "Invalid" },
+      "[Circular]",
+    ];
+    assert.deepEqual(getSerialisableError(details), [[{ id: 1 }, reasons]]);
+  });
+
+  void test("only ancestor references are circular", () => {
+    const detail = { status: 400 };
+    const failure: Record<string, unknown> = {
+      expected: detail,
+      actual: detail,
+    };
+    failure.self = failure;
+    const expected = { expected: detail, actual: detail, self: "[Circular]" };
+    assert.deepEqual(getSerialisableError(failure), expected);
+    assert.equal(safeStringify(failure), JSON.stringify(expected));
+
+    const failures: unknown[] = [failure];
+    failures.push(failures);
+    Object.defineProperty(failures, 2, {
+      enumerable: true,
+      get: () => assert.fail("Array getters should not be read"),
+    });
+    assert.deepEqual(getSerialisableError(failures), [
+      expected,
+      "[Circular]",
+      null,
+    ]);
+  });
+
+  void test("getSerialisableError includes inherited DOMException fields and optional stacks", () => {
+    const error = new DOMException("Cancelled", "AbortError");
+    const expected = {
+      name: error.name,
+      message: error.message,
+      code: error.code,
+    };
+    assert.deepEqual(getSerialisableError(error), expected);
+    assert.deepEqual(getSerialisableError(error, true), {
+      ...expected,
+      stack: error.stack,
+    });
+  });
+
   test("getTextPatch", () => {
     let failed = -1;
     const vals = [

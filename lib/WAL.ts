@@ -1,4 +1,9 @@
-import { isEmpty, isEqual, type AnyObject, type TS_COLUMN_DATA_TYPES } from "./index";
+import {
+  isEqual,
+  pickKeys,
+  type AnyObject,
+  type TS_COLUMN_DATA_TYPES,
+} from "./index";
 
 /* Replication */
 export type SyncTableInfo = {
@@ -29,7 +34,11 @@ export type WALConfig = SyncTableInfo & {
   /**
    * Fired after all data was sent or when a batch error is thrown
    */
-  onSendEnd?: (batch: AnyObject[], fullItems: WALItem[], error?: unknown) => any;
+  onSendEnd?: (
+    batch: AnyObject[],
+    fullItems: WALItem[],
+    error?: unknown,
+  ) => any;
 
   /**
    * Order by which the items will be synced. Defaults to [synced_field, ...id_fields.sort()]
@@ -60,26 +69,25 @@ export class WAL {
   /**
    * Instantly merged records for prepared for update
    */
-  private changed: WALItemsObj = {};
+  private readonly changed = new Map<string, WALItem>();
 
   /**
    * Batch of records (removed from this.changed) that are currently being sent
    */
-  private sending: WALItemsObj = {};
+  private readonly sending = new Map<string, WALItem>();
 
   /**
    * Historic data used to reduce data pushes from server to client
    */
-  private sentHistory: Record<string, AnyObject> = {};
+  private readonly sentHistory = new Map<string, AnyObject>();
 
   private options: WALConfig;
-  private callbacks: { cb: Function; idStrs: string[] }[] = [];
 
   constructor(args: WALConfig) {
-    this.options = { ...args };
+    this.options = { ...args, id_fields: [...args.id_fields].sort() };
     if (!this.options.orderBy) {
-      const { synced_field, id_fields } = args;
-      this.options.orderBy = [synced_field, ...id_fields.sort()].map((fieldName) => ({
+      const { synced_field, id_fields } = this.options;
+      this.options.orderBy = [synced_field, ...id_fields].map((fieldName) => ({
         fieldName,
         tsDataType: fieldName === synced_field ? "number" : "string",
         asc: true,
@@ -95,7 +103,10 @@ export class WAL {
       orderBy
         .map((ob) => {
           /* TODO: add fullData to changed items + ensure orderBy is in select */
-          if (!(ob.fieldName in a) || !(ob.fieldName in b)) {
+          if (
+            !Object.hasOwn(a, ob.fieldName) ||
+            !Object.hasOwn(b, ob.fieldName)
+          ) {
             throw `Replication error: \n   some orderBy fields missing from data`;
           }
           let v1 = ob.asc ? a[ob.fieldName] : b[ob.fieldName],
@@ -106,14 +117,17 @@ export class WAL {
               v1 < v2 ? -1
               : v1 == v2 ? 0
               : 1;
-          return ob.tsDataType === "number" && Number.isFinite(vNum) ? vNum : vStr;
+          return ob.tsDataType === "number" && Number.isFinite(vNum) ?
+              vNum
+            : vStr;
         })
         .find((v) => v) || 0
     );
   };
 
   isSending(): boolean {
-    const result = this.isOnSending || !(isEmpty(this.sending) && isEmpty(this.changed));
+    const result =
+      this.isOnSending || this.sending.size > 0 || this.changed.size > 0;
     if (this.options.DEBUG_MODE) {
       console.log(this.options.id, " CHECKING isSending ->", result);
     }
@@ -130,7 +144,7 @@ export class WAL {
     if (!Number.isFinite(+itemSyncVal))
       throw "Provided item Synced field value is missing/invalid ";
 
-    const existing = this.sentHistory[this.getIdStr(item)];
+    const existing = this.sentHistory.get(this.getIdStr(item));
     const existingSyncVal = existing?.[this.options.synced_field];
     if (existing) {
       if (!Number.isFinite(+existingSyncVal))
@@ -143,54 +157,42 @@ export class WAL {
   };
 
   getIdStr(d: AnyObject): string {
-    return this.options.id_fields
-      .sort()
-      .map((key) => String(d[key]))
-      .join(".");
+    return getSyncRowKey(d, this.options.id_fields);
   }
   getIdObj(d: AnyObject): AnyObject {
-    let res: AnyObject = {};
-    this.options.id_fields.sort().map((key) => {
-      res[key] = d[key];
-    });
-    return res;
+    return pickKeys(d, this.options.id_fields, false);
   }
   getDeltaObj(d: AnyObject): AnyObject {
-    let res: AnyObject = {};
-    Object.keys(d).map((key) => {
-      if (!this.options.id_fields.includes(key)) {
-        res[key] = d[key];
-      }
-    });
-    return res;
+    const keys = Object.keys(d).filter(
+      (key) => !this.options.id_fields.includes(key),
+    );
+    return pickKeys(d, keys, false);
   }
 
   addData = (data: WALItem[]) => {
-    if (isEmpty(this.changed) && this.options.onSendStart) this.options.onSendStart();
+    if (!this.changed.size) {
+      this.options.onSendStart?.();
+    }
 
-    data.forEach((d) => {
-      const { initial, current, delta } = { ...d };
-      if (!current) throw "Expecting { current: object, initial?: object }";
+    data.forEach(({ initial, current, delta }) => {
+      if (!current) {
+        throw "Expecting { current: object, initial?: object }";
+      }
       const idStr = this.getIdStr(current);
-
-      this.changed ??= {};
-      this.changed[idStr] ??= { initial, current, delta };
-      this.changed[idStr]!.current = {
-        ...this.changed[idStr]!.current,
-        ...current,
-      };
-      this.changed[idStr]!.delta = {
-        ...this.changed[idStr]!.delta,
-        ...delta,
-      };
+      const previous = this.changed.get(idStr);
+      this.changed.set(idStr, {
+        initial: previous ? previous.initial : initial,
+        current: { ...previous?.current, ...current },
+        delta: { ...previous?.delta, ...delta },
+      });
     });
     return this.sendItems();
   };
 
   /* Replay the in-flight batch before newer queued edits to the same row. */
   getPendingItems = (): WALItem[] => [
-    ...Object.values(this.sending),
-    ...Object.values(this.changed),
+    ...this.sending.values(),
+    ...this.changed.values(),
   ];
 
   isOnSending = false;
@@ -206,58 +208,48 @@ export class WAL {
       historyAgeSeconds = 2,
     } = this.options;
 
-    // Sending data. stop here
-    if (this.isSendingTimeout || (this.sending && !isEmpty(this.sending))) return;
+    if (this.isSendingTimeout || this.sending.size || !this.changed.size) {
+      return;
+    }
 
-    // Nothing to send. stop here
-    if (!this.changed || isEmpty(this.changed)) return;
+    const batch = [...this.changed]
+      .sort(([, a], [, b]) => this.sort(a.current, b.current))
+      .slice(0, batch_size);
+    for (const [key, item] of batch) {
+      this.sending.set(key, item);
+      this.changed.delete(key);
+    }
 
-    // Prepare batch to send
-    let batchItems: AnyObject[] = [],
-      walBatch: WALItem[] = [],
-      batchObj: Record<string, AnyObject> = {};
-
-    /**
-     * Prepare and remove a batch from this.changed
-     */
-    Object.keys(this.changed)
-      .sort((a, b) => this.sort(this.changed[a]!.current, this.changed[b]!.current))
-      .slice(0, batch_size)
-      .map((key) => {
-        let item = { ...this.changed[key] } as WALItem;
-        this.sending[key] = { ...item };
-        walBatch.push({ ...item });
-
-        /* Used for history */
-        batchObj[key] = { ...item.current };
-
-        delete this.changed[key];
-      });
-    batchItems = walBatch.map((d) => {
-      let result: AnyObject = {};
-      Object.keys(d.current).map((k) => {
-        const oldVal = d.initial?.[k];
-        const newVal = d.current[k];
-        /** Send only id fields and delta */
-        if (
-          [this.options.synced_field, ...this.options.id_fields].includes(k) ||
-          !isEqual(oldVal, newVal)
-        ) {
-          result[k] = newVal;
-        }
-      });
-      return result;
+    const walBatch = batch.map(([, item]) => ({
+      ...item,
+      current: { ...item.current },
+    }));
+    const batchItems = walBatch.map(({ initial, current }) => {
+      const keys = Object.keys(current).filter(
+        (key) =>
+          key === this.options.synced_field ||
+          this.options.id_fields.includes(key) ||
+          !isEqual(
+            initial && Object.hasOwn(initial, key) ? initial[key] : undefined,
+            current[key],
+          ),
+      );
+      return pickKeys(current, keys, false);
     });
 
     if (DEBUG_MODE) {
-      console.log(this.options.id, " SENDING lr->", batchItems[batchItems.length - 1]);
+      console.log(
+        this.options.id,
+        " SENDING lr->",
+        batchItems[batchItems.length - 1],
+      );
     }
 
     // Throttle next data send
     if (!this.isSendingTimeout) {
       this.isSendingTimeout = setTimeout(() => {
         this.isSendingTimeout = undefined;
-        if (!isEmpty(this.changed)) {
+        if (this.changed.size) {
           this.sendItems();
         }
       }, throttle);
@@ -273,17 +265,16 @@ export class WAL {
        * Keep history if required
        */
       if (historyAgeSeconds) {
-        this.sentHistory = {
-          ...this.sentHistory,
-          ...batchObj,
-        };
+        for (const [key, item] of batch) {
+          this.sentHistory.set(key, item.current);
+        }
         /**
          * Delete history after some time
          */
         if (!this.willDeleteHistory) {
           this.willDeleteHistory = setTimeout(() => {
             this.willDeleteHistory = undefined;
-            this.sentHistory = {};
+            this.sentHistory.clear();
           }, historyAgeSeconds * 1000);
         }
       }
@@ -293,26 +284,29 @@ export class WAL {
     }
     this.isOnSending = false;
 
-    /* Fire any callbacks */
-    if (this.callbacks.length) {
-      const ids = Object.keys(this.sending);
-      this.callbacks.forEach((c, i) => {
-        c.idStrs = c.idStrs.filter((id) => ids.includes(id));
-        if (!c.idStrs.length) {
-          c.cb(error);
-        }
-      });
-      this.callbacks = this.callbacks.filter((cb) => cb.idStrs.length);
-    }
-
-    this.sending = {};
+    this.sending.clear();
     if (DEBUG_MODE) {
-      console.log(this.options.id, " SENT lr->", batchItems[batchItems.length - 1]);
+      console.log(
+        this.options.id,
+        " SENT lr->",
+        batchItems[batchItems.length - 1],
+      );
     }
-    if (!isEmpty(this.changed)) {
+    if (this.changed.size) {
       this.sendItems();
     } else {
       if (onSendEnd) onSendEnd(batchItems, walBatch, error);
     }
   };
 }
+
+/* Keep numeric IDs equivalent to their PostgreSQL string form and preserve composite boundaries. */
+export const getSyncRowKey = (
+  row: AnyObject,
+  idFields: readonly string[],
+): string => {
+  const values = idFields.map((field) =>
+    Object.hasOwn(row, field) ? String(row[field]) : undefined,
+  );
+  return values.length === 1 ? String(values[0]) : JSON.stringify(values);
+};

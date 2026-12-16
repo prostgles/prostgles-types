@@ -1,4 +1,4 @@
-import { AnyObject, JoinPath, TS_COLUMN_DATA_TYPES } from ".";
+import { AnyObject, JoinPath } from ".";
 import { md5 } from "./md5";
 
 export function asName(str: string) {
@@ -13,21 +13,24 @@ export const pickKeys = <T extends AnyObject, Include extends keyof T>(
   keys: Include[] | readonly Include[] = [],
   onlyIfDefined = true,
 ): Pick<T, Include> => {
-  if (!keys.length) {
-    return {} as T;
+  if (!obj && keys.length) {
+    return obj;
   }
-  if (obj && keys.length) {
-    let res = {} as T;
-    keys.forEach((k) => {
-      if (onlyIfDefined && obj[k] === undefined) {
-      } else {
-        res[k] = obj[k];
+  const result: Pick<T, Include> = Object.create(null);
+  for (const key of keys) {
+    if (Object.hasOwn(obj, key)) {
+      if (!onlyIfDefined || obj[key] !== undefined) {
+        result[key] = obj[key];
       }
-    });
-    return res;
+    } else if (!onlyIfDefined) {
+      Object.defineProperty(result, key, {
+        value: undefined,
+        enumerable: true,
+        configurable: true,
+      });
+    }
   }
-
-  return obj;
+  return { ...result };
 };
 
 export function omitKeys<T extends AnyObject, Exclude extends keyof T>(
@@ -187,8 +190,7 @@ export function unpatchText(original: string | null, patch: TextPatch): string {
 }
 
 export function isEmpty(obj?: any): boolean {
-  for (var v in obj) return false;
-  return true;
+  return !obj || Object.keys(obj).length === 0;
 }
 
 export const isNotEmpty = <T extends Record<string, unknown>>(

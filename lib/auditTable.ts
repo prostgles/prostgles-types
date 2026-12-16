@@ -17,6 +17,8 @@ export const AUDIT_TABLE_COLUMN_DEFINITIONS = {
     jsonbSchema: {
       type: {
         runId: "string",
+        /** Original user ID, null for automated runs. Older audit entries omit this field. */
+        initiatedBy: { type: "string", nullable: true, optional: true },
         job: { type: { id: "string", name: "string" }, optional: true },
         invocations: {
           arrayOf: {
@@ -25,6 +27,8 @@ export const AUDIT_TABLE_COLUMN_DEFINITIONS = {
                 type: { enum: ["function"] },
                 id: "string",
                 functionName: "string",
+                /** Effective user ID, or null for system access. Absent on older entries. */
+                runAs: { type: "string", nullable: true, optional: true },
               },
               {
                 type: { enum: ["trigger"] },

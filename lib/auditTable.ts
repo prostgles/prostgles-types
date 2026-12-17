@@ -73,3 +73,21 @@ export const AUDIT_TABLE_COLUMN_NAMES = Object.fromEntries(
   ]),
 ) as { [K in keyof AuditTableRow]: K };
 export const AUDIT_TABLE_COLUMNS = Object.values(AUDIT_TABLE_COLUMN_NAMES);
+
+export const INVOCATION_AUDIT_TABLE_COLUMN_DEFINITIONS = {
+  id: "BIGSERIAL PRIMARY KEY",
+  created_at: "TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()",
+  run_id: "UUID NOT NULL",
+  invocation_id: "UUID NOT NULL",
+  parent_invocation_id: "UUID",
+  name: "TEXT NOT NULL",
+  initiated_by: "UUID",
+  run_as: "UUID",
+  job_id: "UUID",
+  event: { enum: ["started", "succeeded", "failed"] },
+} as const;
+
+export type InvocationAuditInsertRow = TableRowFromColumnDefinitions<
+  typeof INVOCATION_AUDIT_TABLE_COLUMN_DEFINITIONS
+>;
+export type InvocationAuditRow = Required<InvocationAuditInsertRow>;

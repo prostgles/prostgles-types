@@ -24,12 +24,11 @@ export type ManagedTableSchema = {
 export type TableRowFromColumnDefinitions<
   T extends Record<string, ManagedTableColumnDefinition>,
   Binary = ArrayBuffer | Uint8Array,
-> = InsertRow<
-  {
-    [K in keyof T]: T[K] extends string ? NormalizeSQL<Uppercase<T[K]>> : T[K];
-  },
-  Binary
->;
+> = InsertRow<NormalizedColumns<T>, Binary>;
+
+type NormalizedColumns<T extends ManagedTableSchema["columns"]> = {
+  [K in keyof T]: T[K] extends string ? NormalizeSQL<Uppercase<T[K]>> : T[K];
+};
 
 /** Selected managed rows, narrowed by the same CHECK branches as the generated schema. */
 export type TableRowFromTableConfig<
@@ -39,11 +38,7 @@ export type TableRowFromTableConfig<
 > = CheckedRow<
   {
     [K in keyof T["columns"]]: K extends keyof ValueTypes ? ValueTypes[K]
-    : TableRowFromColumnDefinitions<T["columns"], Binary> extends infer Row ?
-      K extends keyof Row ?
-        Required<Row>[K]
-      : never
-    : never;
+    : TableRow<NormalizedColumns<T["columns"]>, Binary>[K];
   },
   T extends (
     { check: { $or: readonly (infer Branch extends TableCheckBranch)[] } }
@@ -59,11 +54,7 @@ export type TableInsertRowFromTableConfig<
   Binary = ArrayBuffer | Uint8Array,
 > = CheckedInsertRow<
   TableRowFromTableConfig<T, ValueTypes, Binary>,
-  GeneratedColumnNames<{
-    [K in keyof T["columns"]]: T["columns"][K] extends string ?
-      NormalizeSQL<Uppercase<T["columns"][K]>>
-    : T["columns"][K];
-  }>
+  GeneratedColumnNames<NormalizedColumns<T["columns"]>>
 >;
 
 type CheckedInsertRow<Row, Defaults> =

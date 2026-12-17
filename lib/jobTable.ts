@@ -7,10 +7,14 @@ import type {
 const shared = {
   target_table: {},
   user_id: {},
+  initiated_by: {},
+  run_as: {},
   occurrence: {},
   checkpoint: {},
   progress_message: {},
   progress_numeric: {},
+  logs: {},
+  warnings: {},
   started_at: {},
   backoff: { enum: ["fixed", "exponential"] },
   reason: { enum: ["trigger", "rerun"] },
@@ -23,7 +27,11 @@ export const jobTableSchema = {
     target_table: "TEXT",
     target_row_pkey: "JSONB NOT NULL",
     params: "JSONB NOT NULL",
-    user_id: "TEXT",
+    user_id: "UUID",
+    /** Original caller across delegated jobs. Null for automated or pre-audit jobs. */
+    initiated_by: "UUID",
+    /** User whose permissions applied to the latest attempt. Null for system access. */
+    run_as: "UUID",
     /**
      * Scheduled cron time, rounded to a minute (five fields) or second (six fields).
      * Together with job_name, prevents duplicate scheduling across workers and restarts.
@@ -48,6 +56,10 @@ export const jobTableSchema = {
       nullable: true,
       jsonbSchema: { type: { done: "number", total: "number" } },
     },
+    /** Recent timestamped messages across attempts, oldest first. */
+    logs: "TEXT[]",
+    /** Non-fatal messages from the latest attempt, in reporting order. */
+    warnings: "TEXT[]",
     error: "JSONB",
     output: "JSONB",
     /** Dependent job names still to start after success. Null once all have been attempted. */

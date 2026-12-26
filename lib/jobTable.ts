@@ -5,6 +5,7 @@ import type {
 } from "./tableRowFromColumnDefinitions";
 
 const shared = {
+  parent_job_id: {},
   target_table: {},
   user_id: {},
   initiated_by: {},
@@ -23,6 +24,8 @@ const shared = {
 export const jobTableSchema = {
   columns: {
     id: "UUID PRIMARY KEY",
+    /** Run that enqueued this job, including through a row mutation. */
+    parent_job_id: "UUID",
     job_name: "TEXT NOT NULL",
     target_table: "TEXT",
     target_row_pkey: "JSONB NOT NULL",
@@ -64,6 +67,11 @@ export const jobTableSchema = {
     output: "JSONB",
     /** Dependent job names still to start after success. Null once all have been attempted. */
     child_jobs: "TEXT[]",
+    /**
+     * Same-row jobs waiting for descendants to settle. Empty while those follow-ups
+     * are being dispatched or running. Null once the row is free for the next run.
+     */
+    after_tree_jobs: "TEXT[]",
     run_at: "TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()",
     lease_token: "UUID",
     locked_until: "TIMESTAMPTZ",
@@ -87,6 +95,7 @@ export const jobTableSchema = {
         status: "succeeded",
         output: {},
         child_jobs: {},
+        after_tree_jobs: {},
         finished_at: { $ne: null },
       },
       {

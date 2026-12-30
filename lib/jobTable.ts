@@ -21,6 +21,8 @@ const shared = {
   reason: { enum: ["trigger", "rerun"] },
 } as const;
 
+export const jobsTableIdColumn = "id" satisfies keyof JobRecord;
+
 export const jobTableSchema = {
   columns: {
     id: "UUID PRIMARY KEY",

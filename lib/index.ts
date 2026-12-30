@@ -7,10 +7,11 @@ import { includes } from "./utilFuncs/includes";
 import type { SyncTableInfo } from "./WAL";
 import type { InsertColumnsWithReferences } from "./insertTypes";
 import type { FunctionName, GetFunctionReturnType } from "./selectFunctions";
-import type { FunctionInput } from "./functionInput";
+import type { FunctionInputSchema } from "./functionInput";
 export * from "./functionInput";
 import type { JobControlBinding } from "./jobControl";
-export { getJobControlInputOperations } from "./jobControl";
+export { getJobControlInputOperations, getJobJoinPaths } from "./jobControl";
+export * from "./getJobControls";
 export type {
   JobStatus,
   JobControlOperation,
@@ -1646,8 +1647,7 @@ export type TableSchema = {
 };
 export type MaybePromise<T> = T | Promise<T>;
 type ClientServerFunctionMetadata = {
-  input?: FunctionInput;
-  output?: JSONB.FieldType;
+  inputSchema?: FunctionInputSchema;
   description?: string;
   jobControl?: JobControlBinding;
 };
@@ -1771,7 +1771,14 @@ export * from "./util";
 export * from "./WAL";
 export * from "./utilFuncs/index";
 export * from "./publishUtils";
-export * from "./getActionFunctions";
+export * from "./getRowActions";
+export * from "./getRowActionArgs";
+export {
+  /** @deprecated Use getRowActions. */
+  getRowActions as getActionFunctions,
+  /** @deprecated Use RowAction. */
+  type RowAction as ActionFunction,
+} from "./getRowActions";
 
 export const ABORTABLE_METHODS = [
   "find",

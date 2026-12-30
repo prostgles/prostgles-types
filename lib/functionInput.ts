@@ -5,7 +5,7 @@ import { isEqual } from "./utilFuncs/isEqual";
 type InputFields = JSONB.ObjectType["type"];
 type InputUnion = readonly [InputFields, ...InputFields[]];
 
-export type FunctionInput = InputFields | InputUnion;
+export type FunctionInputSchema = InputFields | InputUnion;
 
 type InputValue<Fields> =
   Fields extends InputFields ?
@@ -15,35 +15,40 @@ type InputValue<Fields> =
     : JSONB.GetObjectType<Fields>
   : never;
 
-export type JSONBObjectTypeIfDefined<T extends FunctionInput | undefined> =
-  T extends InputUnion ? StrictUnion<InputValue<T[number]>> : InputValue<T>;
+export type JSONBObjectTypeIfDefined<
+  T extends FunctionInputSchema | undefined,
+> = T extends InputUnion ? StrictUnion<InputValue<T[number]>> : InputValue<T>;
 
 export const isFunctionInputUnion = (
-  input: FunctionInput,
-): input is InputUnion => Array.isArray(input);
+  inputSchema: FunctionInputSchema,
+): inputSchema is InputUnion => Array.isArray(inputSchema);
 
 export const getFunctionInputSchema = (
-  input: FunctionInput,
+  inputSchema: FunctionInputSchema,
   hiddenFields?: string[],
 ) => {
   const visibleFields = (fields: InputFields): InputFields =>
     hiddenFields?.length ? omitKeys(fields, hiddenFields) : fields;
   return (
-    isFunctionInputUnion(input) ?
-      { oneOfType: input.map(visibleFields) }
-    : { type: visibleFields(input) }) satisfies JSONB.OneOf | JSONB.ObjectType;
+    isFunctionInputUnion(inputSchema) ?
+      { oneOfType: inputSchema.map(visibleFields) }
+    : { type: visibleFields(inputSchema) }) satisfies
+    JSONB.OneOf | JSONB.ObjectType;
 };
 
 export const getFunctionInputVariants = (
-  input: FunctionInput,
-): readonly InputFields[] => (isFunctionInputUnion(input) ? input : [input]);
+  inputSchema: FunctionInputSchema,
+): readonly InputFields[] =>
+  isFunctionInputUnion(inputSchema) ? inputSchema : [inputSchema];
 
 /* A row action can bind a lookup before the caller chooses a variant. */
 export const getCommonFunctionInputFields = (
-  input: FunctionInput,
+  inputSchema: FunctionInputSchema,
 ): InputFields => {
-  if (!isFunctionInputUnion(input)) return input;
-  const [first, ...others] = input;
+  if (!isFunctionInputUnion(inputSchema)) {
+    return inputSchema;
+  }
+  const [first, ...others] = inputSchema;
   return Object.fromEntries(
     Object.entries(first).filter(([key, field]) =>
       others.every((fields) => isEqual(field, fields[key])),

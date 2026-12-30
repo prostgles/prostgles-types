@@ -1,5 +1,8 @@
 import type { TableHandler } from "../index";
-import { getFunctionInputVariants, type FunctionInput } from "../functionInput";
+import {
+  getFunctionInputVariants,
+  type FunctionInputSchema,
+} from "../functionInput";
 import { getKeys, isDefined, isEmpty, isObject } from "../util";
 import { includes } from "../utilFuncs/includes";
 import type { JSONB, PrimitiveTypeMap } from "./JSONBSchema";
@@ -21,7 +24,7 @@ type DBHandler = Map<
 >;
 
 type LookupPrimitive = null | number | string | boolean | undefined;
-const isLookupPrimitive = (value: unknown): value is LookupPrimitive =>
+export const isLookupPrimitive = (value: unknown): value is LookupPrimitive =>
   value == null || ["number", "string", "boolean"].includes(typeof value);
 const isPrimitiveLookupRow = (
   value: unknown,
@@ -576,7 +579,7 @@ export const getJSONBSchemaValidationErrorAsync = async <
 
 /** Return the fields of the first variant whose structure and lookups both match. */
 export const getValidatedFunctionInputFields = async (
-  input: FunctionInput,
+  inputSchema: FunctionInputSchema,
   value: unknown,
   db: DBHandler,
   resolveFields: (
@@ -585,7 +588,7 @@ export const getValidatedFunctionInputFields = async (
 ) => {
   const errors: string[] = [];
   let firstVariantFailure: unknown;
-  for (const fields of getFunctionInputVariants(input)) {
+  for (const fields of getFunctionInputVariants(inputSchema)) {
     try {
       const error = await getValidationErrorWithLookups(
         { type: resolveFields(fields) },

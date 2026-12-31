@@ -144,6 +144,8 @@ export type DBTableSchema = {
    * fields that are nullable or with a default value are be optional
    */
   columns: AnyObject;
+  /** Generated key columns. An empty tuple means the table has no primary key. */
+  primaryKey?: readonly string[];
   /** Client insert input; omitted on schemas that use the database column defaults. */
   insertColumns?: AnyObject;
   /** Client update columns; PostgreSQL casts are applied by TableHandler. */
@@ -1771,6 +1773,7 @@ export * from "./util";
 export * from "./WAL";
 export * from "./utilFuncs/index";
 export * from "./publishUtils";
+export { getPrimaryKeyColumnNames } from "./getPrimaryKeyColumns";
 export * from "./getRowActions";
 export * from "./getRowActionArgs";
 export {

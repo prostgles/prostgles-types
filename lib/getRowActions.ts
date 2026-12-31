@@ -3,7 +3,10 @@ import {
   getFunctionInputVariants,
 } from "./functionInput";
 import type { ClientServerFunction, ValidatedColumnInfo } from "./index";
-import type { JobControlBinding, JobControlFunctionMetadata } from "./jobControl";
+import type {
+  JobControlBinding,
+  JobControlFunctionMetadata,
+} from "./jobControl";
 import type { JSONB } from "./JSONBSchemaValidation/JSONBSchema";
 
 /** Returns one row action per matching lookup argument on this table. */
@@ -29,8 +32,7 @@ export const getRowActions = (
       ) {
         continue;
       }
-      const primaryKeyOnly = !!method.jobControl && lookup.type === "RowLookup";
-      actions.push({ methodName, argName, lookup, primaryKeyOnly });
+      actions.push({ methodName, argName, lookup });
     }
   }
   return actions;
@@ -40,7 +42,6 @@ export type RowAction = {
   methodName: string;
   argName: string;
   lookup: JSONB.RowLookup | JSONB.ValueLookup;
-  primaryKeyOnly: boolean;
 };
 
 export type RowActionMethod = Pick<ClientServerFunction, "inputSchema"> & {

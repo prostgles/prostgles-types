@@ -1,4 +1,8 @@
-import type { TableHandler } from "../index";
+import {
+  getPrimaryKeyColumnNames,
+  getPrimaryKeyValues,
+} from "../getPrimaryKeyColumns";
+import type { ValidatedColumnInfo } from "../index";
 import {
   getFunctionInputVariants,
   type FunctionInputSchema,
@@ -18,24 +22,19 @@ type PendingLookupValidation = {
   path: string[];
 };
 
-type DBHandler = Map<
-  string,
-  Partial<Pick<TableHandler, "findOne" | "getColumns">>
+type LookupColumn = Pick<
+  ValidatedColumnInfo,
+  "name" | "is_pkey" | "udt_name" | "tsDataType"
 >;
+export type LookupTableHandler = {
+  findOne?: (filter: Record<string, unknown>) => Promise<unknown>;
+  getColumns?: () => Promise<LookupColumn[]>;
+};
+type DBHandler = ReadonlyMap<string, LookupTableHandler>;
 
 type LookupPrimitive = null | number | string | boolean | undefined;
 export const isLookupPrimitive = (value: unknown): value is LookupPrimitive =>
   value == null || ["number", "string", "boolean"].includes(typeof value);
-const isPrimitiveLookupRow = (
-  value: unknown,
-): value is Record<string, LookupPrimitive> => {
-  if (!isObject(value)) return false;
-  const keys = safeGetKeys(value);
-  return (
-    !!keys.length &&
-    keys.every((key) => isLookupPrimitive(safeGetProperty(value, key)))
-  );
-};
 
 export const getFieldTypeObj = (
   rawFieldType: JSONB.FieldType,
@@ -220,7 +219,9 @@ const getPropertyValidationError = (
       const lookupType = type.replace("[]", "");
       const values = isArray ? value : [value];
       const isValid = values.every((item: unknown) => {
-        if (lookupType === "RowLookup") return isPrimitiveLookupRow(item);
+        if (lookupType === "RowLookup") {
+          return isObject(item);
+        }
         if (lookupType === "ValueLookup") return isLookupPrimitive(item);
         if (lookupType === "TableLookup") return typeof item === "string";
         return (
@@ -483,6 +484,7 @@ const getLookupValidationError = async (
   const { schema, path } = lookup;
   const isArray = schema.type.endsWith("[]");
   const values = isArray ? (lookup.value as unknown[]) : [lookup.value];
+  let primaryKey: string[] | undefined;
 
   for (const [index, value] of values.entries()) {
     const valuePath = getLookupValuePath(path, isArray ? index : undefined);
@@ -504,8 +506,9 @@ const getLookupValidationError = async (
       if (!tableHandler) {
         return `${valuePath} references an unknown table ${JSON.stringify(reference.table)}`;
       }
-      if (!tableHandler.getColumns)
+      if (!tableHandler.getColumns) {
         return `${valuePath} cannot read columns of ${JSON.stringify(reference.table)}`;
+      }
       const columns = await tableHandler.getColumns();
       const column = columns.find(({ name }) => name === reference.column);
       if (
@@ -522,23 +525,29 @@ const getLookupValidationError = async (
     const dataLookup = schema as JSONB.RowLookup | JSONB.ValueLookup;
     const tableHandler = db.get(dataLookup.table);
 
-    if (!tableHandler?.findOne)
+    if (!tableHandler?.findOne) {
       return `${valuePath} cannot read rows of ${JSON.stringify(dataLookup.table)}`;
-
-    const isRowLookup =
-      dataLookup.type === "RowLookup" || dataLookup.type === "RowLookup[]";
-    if (
-      (isRowLookup && !isPrimitiveLookupRow(value)) ||
-      (!isRowLookup && !isLookupPrimitive(value))
-    ) {
-      return `${valuePath} contains a non-primitive lookup value`;
     }
-    const valueFilter: Record<string, LookupPrimitive> =
-      isRowLookup ?
-        (value as Record<string, LookupPrimitive>)
-      : {
-          [(dataLookup as JSONB.ValueLookup).column]: value as LookupPrimitive,
-        };
+
+    let valueFilter: Record<string, unknown>;
+    if ("column" in dataLookup) {
+      if (!isLookupPrimitive(value)) {
+        return `${valuePath} contains a non-primitive lookup value`;
+      }
+      valueFilter = { [dataLookup.column]: value };
+    } else {
+      if (!tableHandler.getColumns) {
+        return `${valuePath} cannot read columns of ${JSON.stringify(dataLookup.table)}`;
+      }
+      primaryKey ??= getPrimaryKeyColumnNames(await tableHandler.getColumns());
+      const key = getPrimaryKeyValues(value, primaryKey);
+      if (!key) {
+        return `${valuePath} requires the complete primary key of ${JSON.stringify(dataLookup.table)}`;
+      }
+      valueFilter = Object.fromEntries(
+        primaryKey.map((name) => [name, { $eq: key[name] }]),
+      );
+    }
     const filter =
       dataLookup.filter ?
         { $and: [dataLookup.filter, valueFilter] }
@@ -550,12 +559,7 @@ const getLookupValidationError = async (
   }
 };
 
-/**
- * Validates lookup values as well as the synchronous JSONB schema rules.
- * A prostgles DB handler validates every lookup kind. A fetch-row callback
- * validates RowLookup and ValueLookup records, while table/column lookups are
- * structurally validated.
- */
+/** Validates the schema and checks lookup values against the supplied database handlers. */
 export const getJSONBSchemaValidationErrorAsync = async <
   S extends JSONB.FieldType,
 >(

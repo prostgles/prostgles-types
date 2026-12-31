@@ -196,6 +196,9 @@ export const GeomFilter_Funcs = [
   "st_makepolygon",
 ] as const;
 
+export type DataObject = Record<string, unknown>;
+
+/** @deprecated Use {@link DataObject} instead. */
 export type AnyObject = Record<string, any>;
 
 export const EXISTS_KEYS = [

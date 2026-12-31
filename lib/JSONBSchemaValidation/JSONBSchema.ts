@@ -1,5 +1,5 @@
 import type { AnyObject } from "../filters";
-import type { DBSchema } from "../index";
+import type { DBSchema, DBTableSchema } from "../index";
 import { getKeys } from "../util";
 
 export type PrimitiveTypeMap = {
@@ -71,7 +71,9 @@ export const PrimitiveTypes = getKeys(PrimitiveTypesObj);
  * Instantiations:  49914
  */
 
-export const PrimitiveArrayTypes = PrimitiveTypes.map((v) => `${v}[]` as `${typeof v}[]`);
+export const PrimitiveArrayTypes = PrimitiveTypes.map(
+  (v) => `${v}[]` as `${typeof v}[]`,
+);
 export const DATA_TYPES = [...PrimitiveTypes, ...PrimitiveArrayTypes] as const;
 type DataType = (typeof DATA_TYPES)[number];
 
@@ -126,6 +128,7 @@ export namespace JSONB {
   };
 
   type RowLookupOptions = {
+    /** Only the primary key is matched. Other properties pass through unchecked. */
     type: "RowLookup" | "RowLookup[]";
     /**
      * Columns used to display the selected row in the dropdown
@@ -277,16 +280,26 @@ export namespace JSONB {
   };
 
   export type FieldTypeObj =
-    BasicType | ObjectType | EnumType | TupleType | OneOf | ArrayOf | RecordType | Lookup;
+    | BasicType
+    | ObjectType
+    | EnumType
+    | TupleType
+    | OneOf
+    | ArrayOf
+    | RecordType
+    | Lookup;
 
   export type FieldType = DataType | FieldTypeObj;
   type ObjectSchema = Record<string, FieldType>;
 
   type AllowedValueFromItem<I> = I extends { value: infer V } ? V : I;
 
-  type AllowedValuesUnion<A extends readonly any[]> = AllowedValueFromItem<A[number]>;
+  type AllowedValuesUnion<A extends readonly any[]> = AllowedValueFromItem<
+    A[number]
+  >;
 
-  type ApplyAllowedToType<Allowed, TType> = TType extends readonly any[] ? Allowed[] : Allowed;
+  type ApplyAllowedToType<Allowed, TType> =
+    TType extends readonly any[] ? Allowed[] : Allowed;
 
   type GetAllowedValues<T, TType> =
     T extends { allowedValues: readonly any[] } ?
@@ -301,7 +314,10 @@ export namespace JSONB {
       : never
     : never;
 
-  type GetPrimitiveType<T, U extends DataType> = GetAllowedValues<T, PrimitiveValue<U>>;
+  type GetPrimitiveType<T, U extends DataType> = GetAllowedValues<
+    T,
+    PrimitiveValue<U>
+  >;
 
   type LookupType = Lookup["type"];
   type ColumnReference = { table: string; column: string };
@@ -321,6 +337,14 @@ export namespace JSONB {
     (T extends { filter: { table: infer Table extends string } } ? Table
     : string);
 
+  type RowLookupValue<Table extends DBTableSchema> =
+    Table extends { primaryKey: infer Key extends readonly string[] } ?
+      Key extends readonly [] ?
+        never
+      : Required<Pick<Table["columns"], Key[number]>> &
+          Partial<Table["columns"]>
+    : Partial<Table["columns"]>;
+
   type LookupValueWithDBSchema<
     T,
     U extends LookupType,
@@ -339,7 +363,7 @@ export namespace JSONB {
     : T extends { table: infer Table extends string } ?
       string extends Table ? LookupValue<U>
       : Table extends keyof Schema ?
-        U extends "RowLookup" ? Partial<Schema[Table]["columns"]>
+        U extends "RowLookup" ? RowLookupValue<Schema[Table]>
         : T extends { column: infer Column extends string } ?
           string extends Column ? LookupValue<U>
           : Column extends keyof Schema[Table]["columns"] ?
@@ -411,10 +435,8 @@ export namespace JSONB {
     : T extends { nullable: true } ? null | ResolveField<T, Schema>
     : ResolveField<T, Schema>;
 
-  type IsOptional<F extends FieldType> = F extends { optional: true } ? true : false;
-
   type OptionalKeys<S extends ObjectSchema> = {
-    [K in keyof S]-?: IsOptional<S[K]> extends true ? K : never;
+    [K in keyof S]-?: S[K] extends { optional: true } ? K : never;
   }[keyof S];
 
   type RequiredKeys<S extends ObjectSchema> = Exclude<keyof S, OptionalKeys<S>>;
@@ -444,7 +466,7 @@ export namespace JSONB {
   export type GetTypeIfDefined<Schema extends FieldType | undefined> =
     Schema extends FieldType ? GetType<Schema> : never;
 
-  /** Resolves lookups using database columns; row lookups accept partial rows. */
+  /** Older schemas without key metadata can only infer partial rows. */
   export type GetSchemaTypeWithDBSchema<
     S extends JSONBSchema,
     Schema extends DBSchema | void,

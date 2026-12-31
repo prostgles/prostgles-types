@@ -1,9 +1,11 @@
 import { strict as assert } from "assert";
 import { describe, test } from "node:test";
 import { type JSONB } from "./JSONBSchema";
-import { getJSONBSchemaAsJSONSchema, getJSONSchemaObject } from "./getJSONBSchemaAsJSONSchema";
+import {
+  getJSONBSchemaAsJSONSchema,
+  getJSONSchemaObject,
+} from "./getJSONBSchemaAsJSONSchema";
 import { getJSONBTSTypes } from "./getJSONBSchemaTSTypes";
-import type { TableSchema } from "..";
 
 describe("jsonb to json schema conversion", async () => {
   test("array allowedValues", () => {
@@ -44,11 +46,13 @@ describe("jsonb to json schema conversion", async () => {
       },
     } as const satisfies JSONB.JSONBSchema;
 
-    type CreateContainerParams = JSONB.GetSchemaType<typeof createContainerSchema>;
+    type CreateContainerParams = JSONB.GetSchemaType<
+      typeof createContainerSchema
+    >;
     // Type instantiation is excessively deep and possibly infinite.ts(2589)
-    const dockerFile = ({ files: [] } as unknown as CreateContainerParams).files.find(
-      ({ name }) => name === "Dockerfile",
-    );
+    const dockerFile = (
+      { files: [] } as unknown as CreateContainerParams
+    ).files.find(({ name }) => name === "Dockerfile");
     dockerFile?.content.charAt(0); // should not error
   });
 
@@ -60,7 +64,11 @@ describe("jsonb to json schema conversion", async () => {
         arr1: { enum: [1, 2, 3] },
         arr2: { type: "integer[]" },
         arrStr: { type: "string[]", optional: true, nullable: true },
-        o: { optional: true, nullable: true, oneOfType: [{ o1: "integer" }, { o2: "boolean" }] },
+        o: {
+          optional: true,
+          nullable: true,
+          oneOfType: [{ o1: "integer" }, { o2: "boolean" }],
+        },
         customTables: {
           optional: true,
           arrayOfType: {
@@ -77,7 +85,12 @@ describe("jsonb to json schema conversion", async () => {
 
     const jsonSSchemaArrAllowedValues = {
       type: {
-        arrStr: { type: "string[]", optional: true, nullable: true, allowedValues: ["a", "b"] },
+        arrStr: {
+          type: "string[]",
+          optional: true,
+          nullable: true,
+          allowedValues: ["a", "b"],
+        },
       },
     } as const satisfies JSONB.JSONBSchema;
     const d: JSONB.GetSchemaType<typeof jsonSSchemaArrAllowedValues> = {
@@ -102,12 +115,23 @@ describe("jsonb to json schema conversion", async () => {
         },
         arr2: { type: "array", items: { type: "integer" } },
         arrStr: {
-          oneOf: [{ type: "array", items: { type: "string" } }, { type: "null" }],
+          oneOf: [
+            { type: "array", items: { type: "string" } },
+            { type: "null" },
+          ],
         },
         o: {
           oneOf: [
-            { type: "object", required: ["o1"], properties: { o1: { type: "integer" } } },
-            { type: "object", required: ["o2"], properties: { o2: { type: "boolean" } } },
+            {
+              type: "object",
+              required: ["o1"],
+              properties: { o1: { type: "integer" } },
+            },
+            {
+              type: "object",
+              required: ["o2"],
+              properties: { o2: { type: "boolean" } },
+            },
             { type: "null" },
           ],
         },
@@ -156,8 +180,16 @@ describe("jsonb to json schema conversion", async () => {
         $id: "tjson.status",
         $schema: "https://json-schema.org/draft/2020-12/schema",
         oneOf: [
-          { type: "object", required: ["ok"], properties: { ok: { type: "string" } } },
-          { type: "object", required: ["err"], properties: { err: { type: "string" } } },
+          {
+            type: "object",
+            required: ["ok"],
+            properties: { ok: { type: "string" } },
+          },
+          {
+            type: "object",
+            required: ["err"],
+            properties: { err: { type: "string" } },
+          },
           {
             type: "object",
             required: ["loading"],
@@ -203,7 +235,9 @@ describe("jsonb to json schema conversion", async () => {
       a: 2,
     };
 
-    const _r: JSONB.GetType<{ record: { keysEnum: ["a", "b"]; values: "integer[]" } }> = {
+    const _r: JSONB.GetType<{
+      record: { keysEnum: ["a", "b"]; values: "integer[]" };
+    }> = {
       a: [2],
       b: [221],
     };
@@ -442,23 +476,65 @@ describe("jsonb to json schema conversion", async () => {
     void ("any value" satisfies JSONB.GetTypeIfDefined<typeof valueLookup>);
   });
 
-  test("lookup generated types", () => {
+  await test("row lookups require the full primary key and type other columns as optional", () => {
+    const rowLookup = {
+      type: "RowLookup",
+      table: "users",
+    } as const satisfies JSONB.RowLookup;
+    type UserLookup = JSONB.GetSchemaTypeWithDBSchema<
+      typeof rowLookup,
+      {
+        users: {
+          primaryKey: ["id", "tenant"];
+          columns: { id?: number; name: string | null; tenant: string };
+        };
+      }
+    >;
+    const key = { id: 1, tenant: "a" } satisfies UserLookup;
+    void ({ ...key, name: null } satisfies UserLookup);
+    /* @ts-expect-error A defaulted key column is still required. */
+    void ({ tenant: "a" } satisfies UserLookup);
+    /* @ts-expect-error Optional columns retain their types. */
+    void ({ ...key, name: 1 } satisfies UserLookup);
+    /* @ts-expect-error Unknown columns are rejected in object literals. */
+    void ({ ...key, typo: true } satisfies UserLookup);
+
     const tables = [
       {
         name: "users",
         columns: [
-          { name: "id", udt_name: "int4", is_nullable: false },
-          { name: "name", udt_name: "text", is_nullable: true },
+          { name: "id", udt_name: "int4", is_pkey: true, is_nullable: false },
+          { name: "name", udt_name: "text", is_pkey: false, is_nullable: true },
+          {
+            name: "tenant",
+            udt_name: "uuid",
+            is_pkey: true,
+            is_nullable: false,
+          },
         ],
       },
-    ] as unknown as TableSchema[];
+      {
+        name: "keyless",
+        columns: [
+          { name: "id", udt_name: "int4", is_pkey: false, is_nullable: false },
+        ],
+      },
+    ] satisfies Parameters<typeof getJSONBTSTypes>[0];
 
+    const expectedRowType =
+      '{ "id": number; "name"?: null | string; "tenant": string; }';
+    assert.equal(getJSONBTSTypes(tables, rowLookup), expectedRowType);
     assert.equal(
       getJSONBTSTypes(tables, {
-        type: "RowLookup",
-        table: "users",
+        ...rowLookup,
+        type: "RowLookup[]",
+        nullable: true,
       }),
-      '{ "id"?:  number;  "name"?: null |  string;  }',
+      `null | ${expectedRowType}[]`,
+    );
+    assert.equal(
+      getJSONBTSTypes(tables, { type: "RowLookup", table: "keyless" }),
+      "never",
     );
     assert.equal(
       getJSONBTSTypes(tables, {
@@ -468,7 +544,10 @@ describe("jsonb to json schema conversion", async () => {
       }),
       "number[]",
     );
-    assert.equal(getJSONBTSTypes(tables, { type: "TableLookup[]" }), "string[]");
+    assert.equal(
+      getJSONBTSTypes(tables, { type: "TableLookup[]" }),
+      "string[]",
+    );
     assert.equal(
       getJSONBTSTypes(tables, { type: "ColumnLookup", nullable: true }),
       'null | { "table": string; "column": string; }',
@@ -477,7 +556,13 @@ describe("jsonb to json schema conversion", async () => {
 
   void test("strict union rendering is opt-in and applies to nested object alternatives", () => {
     const schema: JSONB.FieldType = {
-      arrayOf: { oneOf: ["boolean", { type: { id: "number" } }, { type: { slug: "string" } }] },
+      arrayOf: {
+        oneOf: [
+          "boolean",
+          { type: { id: "number" } },
+          { type: { slug: "string" } },
+        ],
+      },
     };
     assert(!getJSONBTSTypes([], schema).includes("?: never"));
     const strict = getJSONBTSTypes([], schema, { strictUnions: true });
@@ -543,7 +628,12 @@ describe("jsonb to json schema conversion", async () => {
         field017: { arrayOf: "string" },
         field018: { arrayOfType: { inner: "string" } },
         field019: { record: { values: { type: "string" } } },
-        field020: { record: { keysEnum: ["a", "b", "c"] as const, values: { type: "number" } } },
+        field020: {
+          record: {
+            keysEnum: ["a", "b", "c"] as const,
+            values: { type: "number" },
+          },
+        },
         field021: "string",
         field022: "number",
         field023: "boolean",
@@ -563,7 +653,12 @@ describe("jsonb to json schema conversion", async () => {
         field037: { arrayOf: "string" },
         field038: { arrayOfType: { inner: "string" } },
         field039: { record: { values: { type: "string" } } },
-        field040: { record: { keysEnum: ["a", "b", "c"] as const, values: { type: "number" } } },
+        field040: {
+          record: {
+            keysEnum: ["a", "b", "c"] as const,
+            values: { type: "number" },
+          },
+        },
         // Continue to 100+ fields...
         field041: "string",
         field042: "number",
@@ -595,7 +690,11 @@ describe("jsonb to json schema conversion", async () => {
         {
           type: {
             nested: {
-              oneOf: [wideSchema, { type: "string" }, { type: { deepNested: "number" } }],
+              oneOf: [
+                wideSchema,
+                { type: "string" },
+                { type: { deepNested: "number" } },
+              ],
             },
           },
         },
@@ -611,11 +710,25 @@ describe("jsonb to json schema conversion", async () => {
 
     const oneOfTypeSchema = {
       oneOfType: [
-        { type: { enum: ["database"] }, host: "string", port: "number", database: "string" },
+        {
+          type: { enum: ["database"] },
+          host: "string",
+          port: "number",
+          database: "string",
+        },
         { type: { enum: ["file"] }, path: "string", encoding: "string" },
         { type: { enum: ["memory"] }, maxSize: "number", ttl: "number" },
-        { type: { enum: ["redis"] }, url: "string", password: { type: "string", optional: true } },
-        { type: { enum: ["s3"] }, bucket: "string", region: "string", accessKey: "string" },
+        {
+          type: { enum: ["redis"] },
+          url: "string",
+          password: { type: "string", optional: true },
+        },
+        {
+          type: { enum: ["s3"] },
+          bucket: "string",
+          region: "string",
+          accessKey: "string",
+        },
         {
           type: { enum: ["composite"] },
           primary: { type: { host: "string", port: "number" } },

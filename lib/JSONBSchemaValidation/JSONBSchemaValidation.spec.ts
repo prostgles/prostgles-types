@@ -57,13 +57,31 @@ void describe("JSONBValidation", async () => {
   });
 
   await test("row lookups match only the complete composite primary key", async () => {
-    const row = { id: 0, active: false, name: "John" };
+    const row = {
+      id: 0,
+      active: false,
+      code: '{"a":1}',
+      tags: [["a", null]],
+      name: "John",
+    };
     const filters: unknown[] = [];
     const db = new Map<string, LookupTableHandler>();
     db.set("users", {
       getColumns: () =>
         Promise.resolve([
           { ...idColumn, is_pkey: true },
+          {
+            name: "code",
+            udt_name: "text",
+            tsDataType: "string",
+            is_pkey: true,
+          },
+          {
+            name: "tags",
+            udt_name: "_text",
+            tsDataType: "string[]",
+            is_pkey: true,
+          },
           {
             name: "active",
             udt_name: "bool",
@@ -91,7 +109,15 @@ void describe("JSONBValidation", async () => {
         )
       ).error,
     );
-    for (const invalid of [{ id: 0 }, { ...row, id: undefined }]) {
+    for (const invalid of [
+      { id: 0 },
+      { ...row, id: undefined },
+      { ...row, id: null },
+      { ...row, id: { $ne: null } },
+      { ...row, code: { a: 1 } },
+      { ...row, tags: "abc" },
+      { ...row, tags: [{ a: 1 }] },
+    ]) {
       assert(
         (await getJSONBSchemaValidationErrorAsync(rowLookup, invalid, db))
           .error,
@@ -102,7 +128,12 @@ void describe("JSONBValidation", async () => {
       { error: " is of invalid type. Expecting ValueLookup" },
     );
     assert.deepStrictEqual(filters, [
-      { id: { $eq: 0 }, active: { $eq: false } },
+      {
+        id: { $eq: 0 },
+        active: { $eq: false },
+        code: { $eq: row.code },
+        tags: { $eq: row.tags },
+      },
     ]);
   });
 

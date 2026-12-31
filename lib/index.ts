@@ -64,17 +64,6 @@ export const _PG_geometric = [
 ] as const;
 export const _PG_bytes = ["bytea"] as const;
 
-export type PG_COLUMN_UDT_DATA_TYPE =
-  | (typeof _PG_strings)[number]
-  | (typeof _PG_numbers)[number]
-  | (typeof _PG_geometric)[number]
-  | (typeof _PG_json)[number]
-  | (typeof _PG_bool)[number]
-  | (typeof _PG_date)[number]
-  | (typeof _PG_interval)[number]
-  | (typeof _PG_postgis)[number]
-  | (typeof _PG_bytes)[number];
-
 const TS_PG_PRIMITIVES = {
   Uint8Array: _PG_bytes,
   string: [
@@ -104,6 +93,8 @@ export const TS_PG_Types = {
   // "Date[]": _PG_date.map(s => `_${s}` as const),
 } as const;
 export type TS_COLUMN_DATA_TYPES = keyof typeof TS_PG_Types;
+export type PG_COLUMN_UDT_DATA_TYPE =
+  (typeof TS_PG_Types)[TS_COLUMN_DATA_TYPES][number];
 
 export const postgresToTsType = (
   udt_data_type: PG_COLUMN_UDT_DATA_TYPE,

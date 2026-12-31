@@ -1,8 +1,8 @@
 import {
-  getPrimaryKeyColumnNames,
+  getPrimaryKeyColumns,
   getPrimaryKeyValues,
 } from "../getPrimaryKeyColumns";
-import type { ValidatedColumnInfo } from "../index";
+import type { ColumnInfo, ValidatedColumnInfo } from "../index";
 import {
   getFunctionInputVariants,
   type FunctionInputSchema,
@@ -22,10 +22,8 @@ type PendingLookupValidation = {
   path: string[];
 };
 
-type LookupColumn = Pick<
-  ValidatedColumnInfo,
-  "name" | "is_pkey" | "udt_name" | "tsDataType"
->;
+type KeyColumn = Pick<ColumnInfo, "name" | "is_pkey" | "udt_name">;
+type LookupColumn = KeyColumn & Pick<ValidatedColumnInfo, "tsDataType">;
 export type LookupTableHandler = {
   findOne?: (filter: Record<string, unknown>) => Promise<unknown>;
   getColumns?: () => Promise<LookupColumn[]>;
@@ -484,7 +482,7 @@ const getLookupValidationError = async (
   const { schema, path } = lookup;
   const isArray = schema.type.endsWith("[]");
   const values = isArray ? (lookup.value as unknown[]) : [lookup.value];
-  let primaryKey: string[] | undefined;
+  let getRowFilter: ReturnType<typeof createPrimaryKeyFilter> | undefined;
 
   for (const [index, value] of values.entries()) {
     const valuePath = getLookupValuePath(path, isArray ? index : undefined);
@@ -539,14 +537,12 @@ const getLookupValidationError = async (
       if (!tableHandler.getColumns) {
         return `${valuePath} cannot read columns of ${JSON.stringify(dataLookup.table)}`;
       }
-      primaryKey ??= getPrimaryKeyColumnNames(await tableHandler.getColumns());
-      const key = getPrimaryKeyValues(value, primaryKey);
-      if (!key) {
+      getRowFilter ??= createPrimaryKeyFilter(await tableHandler.getColumns());
+      const filter = getRowFilter(value);
+      if (!filter) {
         return `${valuePath} requires the complete primary key of ${JSON.stringify(dataLookup.table)}`;
       }
-      valueFilter = Object.fromEntries(
-        primaryKey.map((name) => [name, { $eq: key[name] }]),
-      );
+      valueFilter = filter;
     }
     const filter =
       dataLookup.filter ?
@@ -557,6 +553,46 @@ const getLookupValidationError = async (
       return `${valuePath} does not reference an existing row in ${JSON.stringify(dataLookup.table)}`;
     }
   }
+};
+
+/** Match key values literally, including JSON strings, JSON null and operator-shaped objects. */
+export const getPrimaryKeyFilter = (
+  row: unknown,
+  columns: readonly KeyColumn[],
+) => createPrimaryKeyFilter(columns)(row);
+
+const createPrimaryKeyFilter = (columns: readonly KeyColumn[]) => {
+  const primaryKey = getPrimaryKeyColumns(columns);
+  const names = primaryKey.map(({ name }) => name);
+  return (row: unknown) => {
+    const key = getPrimaryKeyValues(row, names);
+    if (!key) {
+      return;
+    }
+    for (const { name, udt_name } of primaryKey) {
+      const value = key[name];
+      if (udt_name === "jsonb") {
+        key[name] = JSON.stringify(value);
+      } else if (!isValidKeyValue(value, udt_name)) {
+        return;
+      }
+    }
+    return Object.fromEntries(names.map((name) => [name, { $eq: key[name] }]));
+  };
+};
+
+/* PostgreSQL casts scalar values and supports nulls and multiple dimensions in arrays. */
+const isValidKeyValue = (value: unknown, udtName: KeyColumn["udt_name"]) => {
+  if (udtName.startsWith("_")) {
+    return (
+      Array.isArray(value) &&
+      (udtName === "_jsonb" || value.flat(Infinity).every(isLookupPrimitive))
+    );
+  }
+  if (udtName === "bytea" && value instanceof Uint8Array) {
+    return true;
+  }
+  return value !== null && isLookupPrimitive(value);
 };
 
 /** Validates the schema and checks lookup values against the supplied database handlers. */

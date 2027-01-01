@@ -572,6 +572,23 @@ describe("jsonb to json schema conversion", async () => {
   });
 
   test("instantiation limits", () => {
+    /* Generic validators must also resolve schemas without concrete field lists. */
+    type _TupleItem = JSONB.GetType<JSONB.TupleType>[number];
+    type _OneOfValue = JSONB.GetType<JSONB.OneOf>;
+
+    /* Generic oneOf alternatives must retain their bounds for tuples and arrays. */
+    const _checkOneOf = <T extends "string" | "number">(values: {
+      tuple: JSONB.GetType<{ oneOf: readonly [T, "boolean"] }>;
+      array: JSONB.GetType<{ oneOf: readonly T[] }>;
+    }) => {
+      void (values.tuple satisfies string | number | boolean);
+      void (values.array satisfies JSONB.GetType<T>);
+      /* @ts-expect-error The tuple also allows booleans. */
+      void (values.tuple satisfies string | number);
+      /* @ts-expect-error The array only allows strings and numbers. */
+      void (values.array satisfies boolean);
+    };
+
     const deeplyNestedSchema = {
       type: {
         level2: {

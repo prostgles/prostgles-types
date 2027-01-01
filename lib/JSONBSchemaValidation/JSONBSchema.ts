@@ -384,13 +384,13 @@ export namespace JSONB {
       : any
     : any
   >;
+  /* Stop at an unconstrained list of fields instead of expanding FieldType recursively. */
   type ResolveTuple<
     T extends readonly FieldType[],
     Schema extends DBSchema | void,
-  > = {
-    -readonly [K in keyof T]: T[K] extends FieldType ? GetType<T[K], Schema>
-    : never;
-  };
+  > =
+    FieldType[] extends T ? unknown[]
+    : { -readonly [K in keyof T]: GetType<T[K], Schema> };
   type ResolveField<T, Schema extends DBSchema | void> =
     T extends { type: infer U } ?
       U extends DataType ? GetPrimitiveType<T, U>
@@ -413,9 +413,14 @@ export namespace JSONB {
       U extends FieldType ?
         GetType<U, Schema>[]
       : never
-    : T extends { oneOf: readonly (infer U)[] } ?
-      U extends FieldType ?
-        GetType<U, Schema>
+    : T extends { oneOf: infer U } ?
+      /* Lists without "unknown" cannot be the full FieldType[], so skip the recursion guard. */
+      U extends readonly (infer Item extends Exclude<FieldType, "unknown">)[] ?
+        GetType<Item, Schema>
+      : U extends readonly FieldType[] ?
+        FieldType[] extends U ?
+          unknown
+        : GetType<U[number], Schema>
       : never
     : T extends { oneOfType: readonly (infer U)[] } ?
       U extends ObjectSchema ?
